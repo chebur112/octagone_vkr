@@ -1,45 +1,72 @@
 # Telegram-бот для руководителя по данным 1С:УНФ
 
-Бот принимает вопрос обычным текстом («Сколько сегодня продала точка на Партизанской?»), строит запрос на языке запросов 1С с помощью YandexGPT, выполняет его через HTTP-сервис в 1С:УНФ и отвечает коротким текстом с цифрами.
+Бот отвечает на вопросы о продажах, ФОТ и долге по зарплате. YandexGPT выбирает отчёт и извлекает параметры из вопроса. Бот вызывает отчёт через MCP, а расширение УНФ формирует и выполняет запрос к регистрам. Если модель не выбирает готовый отчёт, бот пробует построить запрос для `/query`.
+
+| Вопрос для проверки | Ответ на демо-базе |
+| --- | ---: |
+| Сколько всего продали в январе 2021? | 625 312,64 руб. |
+| Какой ФОТ за март 2021? | 600 319,98 руб. |
+| Сколько мы должны сотрудникам по зарплате на начало 2022? | 838 160,20 руб. |
+
+[Архитектура](docs/architecture.md) · [HTTP-сервис 1С](docs/1c-http-service.md) · [Эталонные вопросы](docs/test-questions.md)
 
 ## Состав
 
-- `app/` — приложение на Python 3.12: бот на aiogram 3 (polling), клиент HTTP-сервиса 1С на httpx, база PostgreSQL через SQLAlchemy 2 (async, asyncpg).
-- `1c/` — модуль HTTP-сервиса расширения 1С: методы `/metadata`, `/lookup`, `/query`.
-- `docker-compose.yml` — два контейнера: приложение и PostgreSQL 16.
+- `app/` — Telegram-бот на aiogram, клиент YandexGPT, MCP-сервер с инструментами отчётов и клиент HTTP-сервиса 1С. Пользователи, каталог метаданных и история обращений хранятся в PostgreSQL.
+- `1c/` — исходники HTTP-сервиса и серверных модулей расширения УНФ. В сервисе доступны `/sales`, `/payroll`, `/payroll_debt`, `/metadata`, `/lookup` и `/query`.
+- `docker-compose.yml` — сервисы приложения и PostgreSQL 16.
 
 ## Запуск
 
-Нужны Docker с Docker Compose и опубликованная на веб-сервере база 1С:УНФ с расширением из `1c/`.
+Для запуска нужны Docker с Docker Compose, токен Telegram-бота, доступ к Yandex AI Studio и опубликованная база 1С:УНФ. Порядок подключения модулей расширения описан в разделе [установки HTTP-сервиса](docs/1c-http-service.md#установка-в-конфигураторе). Адрес 1С должен быть доступен из контейнера приложения.
+
+Создайте `.env` из примера и заполните его по таблице ниже.
 
 ```bash
-cp .env.example .env    # заполнить поля, см. таблицу ниже
+cp .env.example .env
+```
+
+```bash
 docker compose up --build
 ```
 
-При первом запуске приложение создаёт таблицы и загружает каталог объектов 1С в таблицу `metadata_objects`. В логе должно появиться `Каталог 1С загружен: ... объектов` и `Start polling`.
-
-Перезагрузить каталог после изменений в конфигурации 1С:
+При первом запуске приложение создаёт таблицы PostgreSQL и заполняет каталог `metadata_objects`, если тот пуст. После запуска бота в журнале появляется `Start polling`. Для обновления каталога после изменения конфигурации 1С используется команда:
 
 ```bash
 docker compose exec app python -m app.db.catalog
 ```
 
-## Настройка `.env`
+## Доступ к боту
 
-Скопируйте `.env.example` в `.env` и заполните поля.
+Обработчик проверяет Telegram ID в таблице `users`. Для выдачи доступа откройте `psql` в контейнере PostgreSQL:
+
+```bash
+docker compose exec db sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Замените `123456789` на Telegram ID пользователя. Запрос создаст запись или разрешит доступ для существующей.
+
+```sql
+INSERT INTO users (telegram_id, name, is_allowed)
+VALUES (123456789, '', true)
+ON CONFLICT (telegram_id) DO UPDATE SET is_allowed = EXCLUDED.is_allowed;
+```
+
+После этого пользователь может отправить `/start` и задать один из контрольных вопросов. Итог обработки появится в `request_logs`.
+
+## Настройка `.env`
 
 | Переменная | Описание | Пример |
 | --- | --- | --- |
-| `BOT_TOKEN` | Токен бота от @BotFather | `123456:ABC-DEF...` |
-| `ADMIN_IDS` | Telegram ID администраторов через запятую | `123456789` |
-| `YC_FOLDER_ID` | ID каталога Yandex Cloud | `b1g...` |
-| `YC_API_KEY` | API-ключ сервисного аккаунта с ролью `ai.languageModels.user` | `AQVN...` |
-| `UNF_BASE_URL` | Адрес HTTP-сервиса 1С:УНФ | `http://host.docker.internal/unf/hs/bot` |
-| `UNF_USER` | Пользователь 1С с правами только на чтение | `bot` |
-| `UNF_PASSWORD` | Пароль пользователя; на учебной платформе 1С только пустой | (пусто) |
+| `BOT_TOKEN` | Токен бота от BotFather | `<токен>` |
+| `ADMIN_IDS` | Поле конфигурации для списка Telegram ID через запятую. Доступ к боту проверяется по таблице `users`. | пустая строка |
+| `YC_FOLDER_ID` | Идентификатор каталога Yandex Cloud | `b1g...` |
+| `YC_API_KEY` | API-ключ сервисного аккаунта с ролью `ai.languageModels.user` | `<ключ>` |
+| `UNF_BASE_URL` | Базовый адрес HTTP-сервиса УНФ | `http://host.docker.internal/unf/hs/bot` |
+| `UNF_USER` | Пользователь 1С с правами вызова HTTP-методов | `bot` |
+| `UNF_PASSWORD` | Пароль пользователя 1С | пустая строка для учебной базы |
 | `POSTGRES_DB` | Имя базы PostgreSQL | `vkr` |
 | `POSTGRES_USER` | Пользователь PostgreSQL | `vkr` |
-| `POSTGRES_PASSWORD` | Пароль PostgreSQL | `secret` |
-| `POSTGRES_HOST` | Хост PostgreSQL (имя сервиса в docker-compose) | `db` |
+| `POSTGRES_PASSWORD` | Пароль PostgreSQL | `<пароль>` |
+| `POSTGRES_HOST` | Имя сервиса PostgreSQL в Compose | `db` |
 | `POSTGRES_PORT` | Порт PostgreSQL | `5432` |
