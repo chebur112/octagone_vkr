@@ -37,6 +37,23 @@ class OneCClient:
 
     async def query(self, text: str, params: dict | None = None) -> dict:
         return await self._call("POST", "/query", {"text": text, "params": params or {}})
+    
+    async def sales_report(self, start: str, end: str, store: str | None = None, group_by_store: bool = False) -> dict:
+        body = {"start": start, "end": end,  "group_by_store":  group_by_store}
+        if store is not None:
+            body["store"] = store
+        return await self._call("POST", "/sales", body)
+    
+    async def payroll_report(self, start: str, end: str, employee: str | None = None, group_by_employee: bool = False) -> dict:
+            body = {"start": start, "end": end,  "group_by_employee":  group_by_employee}
+            if employee is not None:
+                body["employee"] = employee
+            return await self._call("POST", "/payroll", body)
+        
+    async def payroll_debt_report(self, date: str) -> dict:
+                body = {"date": date}
+                return await self._call("POST", "/payroll_debt", body)    
 
     async def close(self) -> None:
         await self._http.aclose()
+    

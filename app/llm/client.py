@@ -1,5 +1,6 @@
 import json
 import logging
+from openai.types.chat import ChatCompletionMessage
 
 import httpx
 from openai import APIError, AsyncOpenAI
@@ -46,6 +47,28 @@ class YandexGPTClient:
             raise LLMError("YandexGPT вернула пустой ответ")
 
         return content
+    
+    async def chat_with_tools(
+        self, 
+        tools:list[dict],
+        messages: list[dict],
+        temperature: float = 0.3,
+    ) -> ChatCompletionMessage:
+        
+        try:
+            response = await self._client.chat.completions.create(
+                model=MODEL_NAME,
+                tools = tools,
+                messages=messages,
+                temperature=temperature,
+            )
+        except (APIError, httpx.HTTPError) as error:
+            raise LLMError("Не удалось обратиться к YandexGPT") from error
+        
+        return response.choices[0].message
+    
+    
+    
 
     async def chat_json(
         self,

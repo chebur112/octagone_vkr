@@ -6,10 +6,13 @@ from aiogram.types import Message
 
 from app.llm.client import LLMError, YandexGPTClient
 from app.onec.client import OneCClient
+from mcp import Client
+from app.db.request_logs import save_request_log
 
 from app.generator.query_generator import generate_query
 from app.generator.query_validator import validate_query
 from app.generator.table_selector import get_selected_objects, select_tables
+from app.bot.sales import execute_sales_tool, format_payroll_report, select_sales_tool
 
 from app.db.users import is_user_allowed
 
@@ -34,7 +37,7 @@ async def check_access(message: Message) -> bool:
         return False
     return True
 
-def create_router(onec: OneCClient, llm: YandexGPTClient) -> Router:
+def create_router(onec: OneCClient, llm: YandexGPTClient, mcp_client: Client) -> Router:
     router = Router()
 
     @router.message(CommandStart())
@@ -50,42 +53,60 @@ def create_router(onec: OneCClient, llm: YandexGPTClient) -> Router:
         if not await check_access(message):
             return
         question_text = message.text
+        
+        attempts = 0
+        answer = None
+        status = "error"
 
         try:
-            selected_names = await select_tables(question_text, llm)
-            if not selected_names:
-                await message.answer(
-                    "Уточните, что хотите узнать. Например, «Сколько всего продали в январе 2021?»"
-                )
-                return
-            objects = await get_selected_objects(selected_names)
-            generated = await generate_query(question_text, objects, llm)
-            log.info("YandexGPT сгенерировала запрос: %s", generated)
+            tool_selection = await select_sales_tool(question_text, mcp_client, llm)
+            result = await execute_sales_tool(tool_selection, mcp_client)
+            tool_calls = tool_selection.tool_calls
+            if result is not None and tool_calls:
+                call = tool_calls[0]
+                if call.type == "function" and call.function.name == "payroll_report":
+                    answer = format_payroll_report(result)
+                    await message.answer(answer)
+                    if result.get("ok"):
+                        status = "success"
+                    return
+            if result is None:
+                selected_names = await select_tables(question_text, llm)
+                if not selected_names:
+                    answer = "Уточните, что хотите узнать. Например, «Сколько всего продали в январе 2021?»"
+                    await message.answer(answer)
+                    status = "clarification"
+                    return
+                objects = await get_selected_objects(selected_names)
+                attempts = 1
+                generated = await generate_query(question_text, objects, llm)
+                log.info("YandexGPT сгенерировала запрос: %s", generated)
 
-            try:
-                generated["query"] = validate_query(
+                try:
+                    generated["query"] = validate_query(
+                        generated["query"],
+                        generated["params"],
+                        objects,
+                    )
+                except ValueError as error:
+                    answer = f"Запрос не прошёл проверку: {error}"
+                    await message.answer(answer)
+                    return
+                log.info("Отправляем запрос в 1С")
+
+                result = await onec.query(
                     generated["query"],
-                    generated["params"],
-                    objects,
+                    generated.get("params", {}),
                 )
-            except ValueError as error:
-                await message.answer(f"Запрос не прошёл проверку: {error}")
-                return
-
-            log.info("Отправляем запрос в 1С")
-
-            result = await onec.query(
-                generated["query"],
-                generated.get("params", {}),
-            )
 
             log.info("1С вернула результат: %s", result)
 
             if not result.get("ok"):
-                await message.answer(
+                answer = (
                     "1С не выполнила запрос:\n"
                     f"{result.get('error', 'неизвестная ошибка')}"
                 )
+                await message.answer(answer)
                 return
 
             answer_prompt = f"""
@@ -106,13 +127,31 @@ def create_router(onec: OneCClient, llm: YandexGPTClient) -> Router:
             )
             log.info("Итоговый ответ сформирован")
             await message.answer(answer)
+            status = "success"            
+                        
+            return
 
         except KeyError:
-            await message.answer("YandexGPT вернула запрос в неправильном формате.")
+            answer = "YandexGPT вернула запрос в неправильном формате."
+            await message.answer(answer)
         except LLMError as error:
-            await message.answer(str(error))
+            answer = str(error)
+            await message.answer(answer)
         except Exception:
             log.exception("Ошибка обработки вопроса")
-            await message.answer("Не удалось обработать вопрос.")
+            answer = "Не удалось обработать вопрос."
+            await message.answer(answer)
+        
+        finally:
+            try: 
+                await save_request_log(
+                    telegram_id=message.from_user.id,
+                    question=question_text,
+                    status=status,
+                    answer=answer,
+                    attempts=attempts,
+                )
+            except Exception:
+                log.exception("Не удалось сохранить историю вопроса")
 
     return router

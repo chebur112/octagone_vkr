@@ -9,6 +9,8 @@ from app.db.catalog import catalog_size, load_catalog
 from app.db.session import create_tables
 from app.llm.client import YandexGPTClient
 from app.onec.client import OneCClient
+from mcp import Client
+from app.mcp_server import create_mcp_server
 
 
 async def main() -> None:
@@ -27,9 +29,9 @@ async def main() -> None:
 
         bot = Bot(settings.bot_token)
         dp = Dispatcher()
-        dp.include_router(create_router(onec, llm))
-
-        await dp.start_polling(bot)
+        async with Client(create_mcp_server(onec)) as mcp_client:
+            dp.include_router(create_router(onec, llm, mcp_client))
+            await dp.start_polling(bot)
     finally:
         await onec.close()
         await llm.close()
