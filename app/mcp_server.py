@@ -35,5 +35,10 @@ def create_mcp_server(onec: OneCClient) -> MCPServer:
     async def payroll_debt_report(date: str) -> dict[str, Any]:
         """Возвращает общий долг по зарплате на указанную дату."""
         return await onec.payroll_debt_report(date)
+    
+    @mcp.tool()
+    async def purchases_report(start: str, end: str) -> dict[str, Any]:
+        """Возвращает общую сумму закупок за указанный период."""
+        return await onec.purchases_report(start, end)
 
     return mcp

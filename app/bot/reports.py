@@ -1,13 +1,22 @@
-from mcp import Client
 import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+from mcp import Client
 from openai.types.chat import ChatCompletionMessage
 
 from app.llm.client import YandexGPTClient
 
 
-async def select_sales_tool(
+REPORT_TOOL_NAMES = {
+    "sales_report",
+    "purchases_report",
+    "payroll_report",
+    "payroll_debt_report",
+}
+
+
+async def select_report_tool(
     question: str,
     mcp_client: Client,
     llm: YandexGPTClient,
@@ -23,11 +32,11 @@ async def select_sales_tool(
             },
         }
         for tool in listing.tools
-        if tool.name in {"sales_report", "payroll_report", "payroll_debt_report"}
+        if tool.name in REPORT_TOOL_NAMES
     ]
 
     today = datetime.now(ZoneInfo("Asia/Irkutsk")).date()
-    
+
     messages = [
         {
             "role": "system",
@@ -36,6 +45,7 @@ async def select_sales_tool(
                 "Определяй относительные периоды по этой дате. "
                 "Прошлый месяц — предыдущий календарный месяц целиком. "
                 "Вызывай sales_report для вопросов о продажах за период. "
+                "Вызывай purchases_report для вопросов об общей сумме закупок за период. "
                 "Вызывай payroll_report для вопросов о ФОТ и начислениях за период. "
                 "Вызывай payroll_debt_report для вопросов о долге по зарплате на дату. "
                 "Для payroll_debt_report передавай один аргумент date. "
@@ -53,29 +63,30 @@ async def select_sales_tool(
         messages=messages,
         temperature=0,
     )
-    
-async def execute_sales_tool(
-    massage: ChatCompletionMessage,
+
+
+async def execute_report_tool(
+    selection: ChatCompletionMessage,
     mcp_client: Client,
-)-> dict | None:
-    if not massage.tool_calls:
+) -> dict | None:
+    if not selection.tool_calls:
         return None
-    
-    call = massage.tool_calls[0]
-    
-    if call.type != "function" or call.function.name not in {"sales_report", "payroll_report", "payroll_debt_report"}:
-        raise ValueError("Ожидался вызов sales_report, payroll_report или payroll_debt_report")
-    
+
+    call = selection.tool_calls[0]
+    if call.type != "function" or call.function.name not in REPORT_TOOL_NAMES:
+        raise ValueError("Получен неподдерживаемый вызов инструмента")
+
     arguments = json.loads(call.function.arguments)
     if not isinstance(arguments, dict):
         raise ValueError(f"Аргументы {call.function.name} должны быть объектом JSON")
-    
+
     result = await mcp_client.call_tool(call.function.name, arguments)
     if result.is_error or result.structured_content is None:
         raise RuntimeError("MCP не вернул данные отчёта")
 
     return result.structured_content
-    
+
+
 def _format_amount(amount: int | float) -> str:
     return f"{amount:,.2f}".replace(",", " ").replace(".", ",")
 

@@ -51,9 +51,13 @@ class OneCClient:
             return await self._call("POST", "/payroll", body)
         
     async def payroll_debt_report(self, date: str) -> dict:
-                body = {"date": date}
-                return await self._call("POST", "/payroll_debt", body)    
+            body = {"date": date}
+            return await self._call("POST", "/payroll_debt", body)    
 
+    async def purchases_report(self, start: str, end: str) -> dict:
+        body = {"start": start, "end": end}
+        return await self._call("POST", "/purchases", body) 
+        
     async def close(self) -> None:
         await self._http.aclose()
     

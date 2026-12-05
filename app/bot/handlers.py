@@ -12,7 +12,7 @@ from app.db.request_logs import save_request_log
 from app.generator.query_generator import generate_query
 from app.generator.query_validator import validate_query
 from app.generator.table_selector import get_selected_objects, select_tables
-from app.bot.sales import execute_sales_tool, format_payroll_report, select_sales_tool
+from app.bot.reports import execute_report_tool, format_payroll_report, select_report_tool
 
 from app.db.users import is_user_allowed
 
@@ -59,8 +59,8 @@ def create_router(onec: OneCClient, llm: YandexGPTClient, mcp_client: Client) ->
         status = "error"
 
         try:
-            tool_selection = await select_sales_tool(question_text, mcp_client, llm)
-            result = await execute_sales_tool(tool_selection, mcp_client)
+            tool_selection = await select_report_tool(question_text, mcp_client, llm)
+            result = await execute_report_tool(tool_selection, mcp_client)
             tool_calls = tool_selection.tool_calls
             if result is not None and tool_calls:
                 call = tool_calls[0]
