@@ -35,6 +35,6 @@
 
 В проекте используется OpenAI-совместимый Chat Completions API Yandex AI Studio. Клиент отправляет запросы с сервера бота через `https://ai.api.cloud.yandex.net/v1`. В коде модель указана как `gpt://<folder_id>/yandexgpt-5.1`. Учётные данные загружаются из `.env`. Роль сервисного аккаунта для генерации текста указана в [справочнике Yandex Cloud](https://yandex.cloud/ru/docs/iam/roles-reference).
 
-## Схема прототипа
+## Схема обработки вопроса
 
-[Исходник Mermaid](diagram-sequence.mmd), [схема SVG](diagram-sequence.svg), [схема PNG](diagram-sequence.png) и [файл draw.io](diagram-sequence.drawio) относятся к первому варианту с генерацией запроса. Схема действующей цепочки с MCP и записью истории приведена в [архитектуре отчётов](architecture.md#обработка-вопроса).
+В [архитектуре отчётов](architecture.md#обработка-вопроса) показано, как бот выбирает инструмент MCP, получает данные из УНФ и сохраняет результат обработки.
