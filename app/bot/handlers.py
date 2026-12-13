@@ -39,6 +39,7 @@ async def check_access(message: Message) -> bool:
 
 def create_router(onec: OneCClient, llm: YandexGPTClient, mcp_client: Client) -> Router:
     router = Router()
+    router.message.filter(F.chat.type == "private")
 
     @router.message(CommandStart())
     async def start(message: Message) -> None:
