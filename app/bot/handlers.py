@@ -12,7 +12,13 @@ from app.db.request_logs import save_request_log
 from app.generator.query_generator import generate_query
 from app.generator.query_validator import validate_query
 from app.generator.table_selector import get_selected_objects, select_tables
-from app.bot.reports import execute_report_tool, format_payroll_report, select_report_tool
+from app.bot.reports import (
+    execute_report_tool,
+    format_buyer_debt_top,
+    format_payroll_report,
+    format_tabular_report,
+    select_report_tool,
+)
 
 from app.db.users import is_user_allowed
 
@@ -65,6 +71,28 @@ def create_router(onec: OneCClient, llm: YandexGPTClient, mcp_client: Client) ->
             tool_calls = tool_selection.tool_calls
             if result is not None and tool_calls:
                 call = tool_calls[0]
+                if result.get("ok") and "columns" in result and "rows" in result:
+                    answer = format_tabular_report(result)
+                    chunk = ""
+                    for line in answer.splitlines(keepends=True):
+                        if chunk and len(chunk) + len(line) > 4000:
+                            await message.answer(chunk.rstrip())
+                            chunk = ""
+                        chunk += line
+                    if chunk:
+                        await message.answer(chunk.rstrip())
+                    status = "success"
+                    return
+                if (
+                    call.type == "function"
+                    and call.function.name == "buyer_debt_report"
+                    and result.get("ok")
+                    and "items" in result
+                ):
+                    answer = format_buyer_debt_top(result)
+                    await message.answer(answer)
+                    status = "success"
+                    return
                 if call.type == "function" and call.function.name == "payroll_report":
                     answer = format_payroll_report(result)
                     await message.answer(answer)

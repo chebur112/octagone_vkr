@@ -1,5 +1,6 @@
 import json
 from datetime import datetime
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from mcp import Client
@@ -13,6 +14,14 @@ REPORT_TOOL_NAMES = {
     "purchases_report",
     "payroll_report",
     "payroll_debt_report",
+    "buyer_debt_report",
+    "supplier_debt_report",
+    "cash_balance_report",
+    "cash_flow_report",
+    "stock_quantity_report",
+    "stock_value_report",
+    "production_report",
+    "profit_and_loss_report",
 }
 
 
@@ -44,12 +53,31 @@ async def select_report_tool(
                 f"Сегодня {today.isoformat()} по Иркутску. "
                 "Определяй относительные периоды по этой дате. "
                 "Прошлый месяц — предыдущий календарный месяц целиком. "
-                "Вызывай sales_report для вопросов о продажах за период. "
-                "Вызывай purchases_report для вопросов об общей сумме закупок за период. "
-                "Вызывай payroll_report для вопросов о ФОТ и начислениях за период. "
+                "Вызывай sales_report для продаж за период. Для сравнения соседних месяцев "
+                "передавай один вызов mode=monthly со всем интервалом. Для топа товаров "
+                "выбирай mode=top_products, покупателей — top_buyers, валовой прибыли — gross_profit. "
+                "Вызывай purchases_report для закупок. Для количества и суммы по товару "
+                "передавай product, для топа по сумме — top_5=true. "
+                "Вызывай payroll_report для ФОТ и начислений за период, для рейтинга — top_5=true. "
                 "Вызывай payroll_debt_report для вопросов о долге по зарплате на дату. "
                 "Для payroll_debt_report передавай один аргумент date. "
-                "Для долга на начало периода используй 00:00:00 первого дня периода. "
+                "Вызывай buyer_debt_report для вопросов о долге покупателей перед компанией на дату. "
+                "Если назван покупатель, передавай его имя или фамилию в buyer. "
+                "Для вопросов о том, кто из покупателей должен больше всех, передавай top_5=true. "
+                "Вызывай supplier_debt_report для вопросов о сумме долга поставщикам на дату. "
+                "Вызывай cash_balance_report для остатка денег, для кассы и счетов передавай group_by_type=true. "
+                "Вызывай cash_flow_report для поступлений и расхода денег за период. "
+                "Для вопроса о том, сколько заплатили поставщикам, передавай supplier_payments=true. "
+                "Вызывай stock_quantity_report для количества запасов. Название склада передавай в store, "
+                "товара — в product, для топа передавай top_5=true без отборов. "
+                "Вызывай stock_value_report для стоимости запасов на дату. "
+                "Вызывай production_report для объёма выпуска, mode=monthly для динамики, mode=top_5 для рейтинга. "
+                "Для закупок, запасов и выпуска передавай товар в именительном падеже единственного числа. "
+                "Например: Холодильник, Вытяжка, Мебельная деталь 600х600. "
+                "Вызывай profit_and_loss_report для доходов и расходов, mode=profit для прибыли, "
+                "mode=top_expenses для рейтинга расходов. Валовая прибыль по продажам относится к sales_report. "
+                "Для остатка или долга на начало периода используй 00:00:00 первого дня. "
+                "Для остатка на конец периода передавай 00:00:00 дня, следующего за последним днём. "
                 "Передавай даты в формате YYYY-MM-DDTHH:MM:SS. "
                 "Для полных дней начало периода — 00:00:00, конец — 23:59:59. "
                 "Если период для отчёта неясен, попроси уточнить его."
@@ -88,7 +116,53 @@ async def execute_report_tool(
 
 
 def _format_amount(amount: int | float) -> str:
-    return f"{amount:,.2f}".replace(",", " ").replace(".", ",")
+    return f"{Decimal(str(amount)):,.2f}".replace(",", " ").replace(".", ",")
+
+
+def format_tabular_report(report: dict) -> str:
+    if not report["rows"]:
+        return "За указанный период или на указанную дату данных нет."
+
+    money_labels = {
+        "amount": "Сумма", "balance": "Остаток", "debt": "Долг",
+        "revenue": "Выручка", "cost": "Себестоимость", "gross_profit": "Валовая прибыль",
+        "inflow": "Поступило", "outflow": "Израсходовано", "payments": "Выплачено поставщикам",
+        "income": "Доходы", "expenses": "Расходы", "profit": "Прибыль",
+    }
+    lines = []
+    for row in report["rows"]:
+        headings = []
+        values = []
+        for column, value in zip(report["columns"], row, strict=True):
+            name = column.lower()
+            if name in {"name", "money_type"}:
+                headings.append(str(value or "Не указано"))
+            elif name == "period":
+                headings.append(datetime.fromisoformat(value).strftime("%m.%Y"))
+            elif name == "quantity":
+                whole, _, fraction = format(Decimal(str(value)), ",f").partition(".")
+                quantity = whole.replace(",", " ")
+                fraction = fraction.rstrip("0")
+                if fraction:
+                    quantity += "," + fraction
+                values.append(f"Количество: {quantity} ед.")
+            else:
+                values.append(f"{money_labels[name]}: {_format_amount(value)} руб.")
+        lines.append(" — ".join([*headings, ", ".join(values)]))
+
+    if report.get("truncated"):
+        lines.append("Показаны первые строки отчёта. Уточните период, чтобы увидеть остальные.")
+    return "\n".join(lines)
+
+def format_buyer_debt_top(report: dict) -> str:
+    if not report["items"]:
+        return "На указанную дату задолженности покупателей нет."
+
+    unit = report["unit"]
+    return "\n".join(
+        f"{item['buyer']} — {_format_amount(item['amount'])} {unit}"
+        for item in report["items"]
+    )
 
 
 def format_payroll_report(report: dict) -> str:
